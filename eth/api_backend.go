@@ -246,6 +246,31 @@ func (b *EthAPIBackend) StateAndHeaderByNumber(ctx context.Context, number rpc.B
 	return stateDb, header, nil
 }
 
+// StateReaderAndHeaderByNumber returns a read-only state reader and the
+// corresponding block header. Unlike StateAndHeaderByNumber it avoids creating
+// a full mutable StateDB instance.
+func (b *EthAPIBackend) StateReaderAndHeaderByNumber(ctx context.Context, number rpc.BlockNumber) (state.Reader, *types.Header, error) {
+	// Pending state is only known by the miner and currently served via StateDB.
+	if number == rpc.PendingBlockNumber {
+		return nil, nil, errors.New("pending state reader is not available")
+	}
+	header, err := b.HeaderByNumber(ctx, number)
+	if err != nil {
+		return nil, nil, err
+	}
+	if header == nil {
+		return nil, nil, errors.New("header not found")
+	}
+	reader, err := b.eth.BlockChain().StateReaderAtWithSharedCache(header.Root)
+	if err != nil {
+		reader, err = state.NewHistoricDatabase(b.eth.chainDb, b.eth.blockchain.TrieDB()).Reader(header.Root)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return reader, header, nil
+}
+
 func (b *EthAPIBackend) StateAndHeaderByNumberOrHash(ctx context.Context, blockNrOrHash rpc.BlockNumberOrHash) (*state.StateDB, *types.Header, error) {
 	if blockNr, ok := blockNrOrHash.Number(); ok {
 		return b.StateAndHeaderByNumber(ctx, blockNr)
@@ -269,6 +294,36 @@ func (b *EthAPIBackend) StateAndHeaderByNumberOrHash(ctx context.Context, blockN
 			}
 		}
 		return stateDb, header, nil
+	}
+	return nil, nil, errors.New("invalid arguments; neither block nor hash specified")
+}
+
+// StateReaderAndHeaderByNumberOrHash returns a read-only state reader and the
+// corresponding block header. It mirrors StateAndHeaderByNumberOrHash semantics
+// for block/hash resolution and canonical checks.
+func (b *EthAPIBackend) StateReaderAndHeaderByNumberOrHash(ctx context.Context, blockNrOrHash rpc.BlockNumberOrHash) (state.Reader, *types.Header, error) {
+	if blockNr, ok := blockNrOrHash.Number(); ok {
+		return b.StateReaderAndHeaderByNumber(ctx, blockNr)
+	}
+	if hash, ok := blockNrOrHash.Hash(); ok {
+		header, err := b.HeaderByHash(ctx, hash)
+		if err != nil {
+			return nil, nil, err
+		}
+		if header == nil {
+			return nil, nil, errors.New("header for hash not found")
+		}
+		if blockNrOrHash.RequireCanonical && b.eth.blockchain.GetCanonicalHash(header.Number.Uint64()) != hash {
+			return nil, nil, errors.New("hash is not currently canonical")
+		}
+		reader, err := b.eth.BlockChain().StateReaderAtWithSharedCache(header.Root)
+		if err != nil {
+			reader, err = state.NewHistoricDatabase(b.eth.chainDb, b.eth.blockchain.TrieDB()).Reader(header.Root)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		return reader, header, nil
 	}
 	return nil, nil, errors.New("invalid arguments; neither block nor hash specified")
 }

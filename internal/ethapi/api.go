@@ -17,6 +17,7 @@
 package ethapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -301,9 +302,30 @@ type BlockChainAPI struct {
 	b Backend
 }
 
+// readOnlyStateBackend is an optional backend extension for read-only state
+// access without constructing full mutable StateDB objects.
+type readOnlyStateBackend interface {
+	StateReaderAndHeaderByNumberOrHash(ctx context.Context, blockNrOrHash rpc.BlockNumberOrHash) (state.Reader, *types.Header, error)
+}
+
 // NewBlockChainAPI creates a new Ethereum blockchain API.
 func NewBlockChainAPI(b Backend) *BlockChainAPI {
 	return &BlockChainAPI{b}
+}
+
+func tryReadOnlyStateReader(ctx context.Context, b Backend, blockNrOrHash rpc.BlockNumberOrHash) (state.Reader, bool, error) {
+	if blockNr, ok := blockNrOrHash.Number(); ok && blockNr == rpc.PendingBlockNumber {
+		return nil, false, nil
+	}
+	backend, ok := b.(readOnlyStateBackend)
+	if !ok {
+		return nil, false, nil
+	}
+	reader, _, err := backend.StateReaderAndHeaderByNumberOrHash(ctx, blockNrOrHash)
+	if err != nil {
+		return nil, false, err
+	}
+	return reader, true, nil
 }
 
 // ChainId is the EIP-155 replay-protection chain id for the current Ethereum chain config.
@@ -573,6 +595,22 @@ func (api *BlockChainAPI) GetUncleCountByBlockHash(ctx context.Context, blockHas
 
 // GetCode returns the code stored at the given address in the state for the given block number.
 func (api *BlockChainAPI) GetCode(ctx context.Context, address common.Address, blockNrOrHash rpc.BlockNumberOrHash) (hexutil.Bytes, error) {
+	if reader, ok, err := tryReadOnlyStateReader(ctx, api.b, blockNrOrHash); err != nil {
+		return nil, err
+	} else if ok {
+		account, err := reader.Account(address)
+		if err != nil {
+			return nil, err
+		}
+		if account == nil || len(account.CodeHash) == 0 || bytes.Equal(account.CodeHash, types.EmptyCodeHash[:]) {
+			return nil, nil
+		}
+		code, err := reader.Code(address, common.BytesToHash(account.CodeHash))
+		if err != nil {
+			return nil, err
+		}
+		return code, nil
+	}
 	state, _, err := api.b.StateAndHeaderByNumberOrHash(ctx, blockNrOrHash)
 	if state == nil || err != nil {
 		return nil, err
@@ -585,13 +623,13 @@ func (api *BlockChainAPI) GetCode(ctx context.Context, address common.Address, b
 // block number. The rpc.LatestBlockNumber and rpc.PendingBlockNumber meta block
 // numbers are also allowed.
 func (api *BlockChainAPI) GetStorageAt(ctx context.Context, address common.Address, hexKey string, blockNrOrHash rpc.BlockNumberOrHash) (hexutil.Bytes, error) {
-	state, _, err := api.b.StateAndHeaderByNumberOrHash(ctx, blockNrOrHash)
-	if state == nil || err != nil {
-		return nil, err
-	}
 	key, _, err := decodeHash(hexKey)
 	if err != nil {
 		return nil, fmt.Errorf("unable to decode storage key: %s", err)
+	}
+	state, _, err := api.b.StateAndHeaderByNumberOrHash(ctx, blockNrOrHash)
+	if state == nil || err != nil {
+		return nil, err
 	}
 	res := state.GetState(address, key)
 	return res[:], state.Error()
