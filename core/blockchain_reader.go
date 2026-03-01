@@ -416,6 +416,18 @@ func (bc *BlockChain) StateAt(root common.Hash) (*state.StateDB, error) {
 	return state.New(root, bc.statedb)
 }
 
+// StateAtWithSharedReader returns a new mutable state with a reader shared for
+// the given state root. The shared reader keeps a local account/storage cache,
+// which is beneficial for repeated read-heavy workloads such as RPC state
+// queries.
+func (bc *BlockChain) StateAtWithSharedReader(root common.Hash) (*state.StateDB, error) {
+	reader, err := bc.statedb.ReaderWithCache(root)
+	if err != nil {
+		return nil, err
+	}
+	return state.NewWithReader(root, bc.statedb, reader)
+}
+
 // HistoricState returns a historic state specified by the given root.
 // Live states are not available and won't be served, please use `State`
 // or `StateAt` instead.

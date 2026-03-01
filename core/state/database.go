@@ -42,6 +42,12 @@ const (
 
 	// Number of address->curve point associations to keep.
 	pointCacheSize = 4096
+
+	// Number of state roots for which to keep a shared reader cache.
+	//
+	// Each root keeps a readerWithCache instance that is reused across
+	// concurrent read-only consumers (e.g. RPC state queries).
+	stateReaderCacheSize = 32
 )
 
 // Database wraps access to tries and contract code.
@@ -159,6 +165,7 @@ type CachingDB struct {
 	snap          *snapshot.Tree
 	codeCache     *lru.SizeConstrainedCache[common.Hash, []byte]
 	codeSizeCache *lru.Cache[common.Hash, int]
+	readerCache   *lru.Cache[common.Hash, Reader]
 	pointCache    *utils.PointCache
 
 	// Transition-specific fields
@@ -173,6 +180,7 @@ func NewDatabase(triedb *triedb.Database, snap *snapshot.Tree) *CachingDB {
 		snap:                   snap,
 		codeCache:              lru.NewSizeConstrainedCache[common.Hash, []byte](codeCacheSize),
 		codeSizeCache:          lru.NewCache[common.Hash, int](codeSizeCacheSize),
+		readerCache:            lru.NewCache[common.Hash, Reader](stateReaderCacheSize),
 		pointCache:             utils.NewPointCache(pointCacheSize),
 		TransitionStatePerRoot: lru.NewCache[common.Hash, *overlay.TransitionState](1000),
 	}
@@ -220,6 +228,22 @@ func (db *CachingDB) Reader(stateRoot common.Hash) (Reader, error) {
 		return nil, err
 	}
 	return newReader(newCachingCodeReader(db.disk, db.codeCache, db.codeSizeCache), combined), nil
+}
+
+// ReaderWithCache returns a shared state reader associated with the specified
+// root. The returned reader includes a local account/storage cache and can be
+// reused safely across concurrent read-only consumers.
+func (db *CachingDB) ReaderWithCache(stateRoot common.Hash) (Reader, error) {
+	if cached, ok := db.readerCache.Get(stateRoot); ok {
+		return cached, nil
+	}
+	reader, err := db.Reader(stateRoot)
+	if err != nil {
+		return nil, err
+	}
+	shared := newReaderWithCache(reader)
+	db.readerCache.Add(stateRoot, shared)
+	return shared, nil
 }
 
 // ReadersWithCacheStats creates a pair of state readers sharing the same internal cache and
