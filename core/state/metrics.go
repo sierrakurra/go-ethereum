@@ -29,4 +29,12 @@ var (
 	storageTriesUpdatedMeter = metrics.NewRegisteredMeter("state/update/storagenodes", nil)
 	accountTrieDeletedMeter  = metrics.NewRegisteredMeter("state/delete/accountnodes", nil)
 	storageTriesDeletedMeter = metrics.NewRegisteredMeter("state/delete/storagenodes", nil)
+
+	// RPC read-path shared reader cache metrics.
+	rpcStateReaderCacheHitMeter   = metrics.NewRegisteredMeter("rpc/state/cache/reader/hit", nil)
+	rpcStateReaderCacheMissMeter  = metrics.NewRegisteredMeter("rpc/state/cache/reader/miss", nil)
+	rpcStateAccountCacheHitMeter  = metrics.NewRegisteredMeter("rpc/state/cache/account/hit", nil)
+	rpcStateAccountCacheMissMeter = metrics.NewRegisteredMeter("rpc/state/cache/account/miss", nil)
+	rpcStateStorageCacheHitMeter  = metrics.NewRegisteredMeter("rpc/state/cache/storage/hit", nil)
+	rpcStateStorageCacheMissMeter = metrics.NewRegisteredMeter("rpc/state/cache/storage/miss", nil)
 )

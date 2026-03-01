@@ -235,15 +235,17 @@ func (db *CachingDB) Reader(stateRoot common.Hash) (Reader, error) {
 // reused safely across concurrent read-only consumers.
 func (db *CachingDB) ReaderWithCache(stateRoot common.Hash) (Reader, error) {
 	if cached, ok := db.readerCache.Get(stateRoot); ok {
+		rpcStateReaderCacheHitMeter.Mark(1)
 		return cached, nil
 	}
+	rpcStateReaderCacheMissMeter.Mark(1)
 	reader, err := db.Reader(stateRoot)
 	if err != nil {
 		return nil, err
 	}
-	shared := newReaderWithCache(reader)
-	db.readerCache.Add(stateRoot, shared)
-	return shared, nil
+	metered := newMeteredReaderWithCache(newReaderWithCache(reader))
+	db.readerCache.Add(stateRoot, metered)
+	return metered, nil
 }
 
 // ReadersWithCacheStats creates a pair of state readers sharing the same internal cache and

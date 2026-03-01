@@ -521,6 +521,45 @@ func (r *readerWithCache) Storage(addr common.Address, slot common.Hash) (common
 	return value, err
 }
 
+// meteredReaderWithCache is a readerWithCache wrapper that emits RPC cache hit/miss
+// metrics directly on Account/Storage reads.
+type meteredReaderWithCache struct {
+	*readerWithCache
+}
+
+// newMeteredReaderWithCache constructs the metered reader wrapper.
+func newMeteredReaderWithCache(reader *readerWithCache) *meteredReaderWithCache {
+	return &meteredReaderWithCache{readerWithCache: reader}
+}
+
+// Account implements StateReader with cache hit/miss metrics reporting.
+func (r *meteredReaderWithCache) Account(addr common.Address) (*types.StateAccount, error) {
+	account, incache, err := r.readerWithCache.account(addr)
+	if err != nil {
+		return nil, err
+	}
+	if incache {
+		rpcStateAccountCacheHitMeter.Mark(1)
+	} else {
+		rpcStateAccountCacheMissMeter.Mark(1)
+	}
+	return account, nil
+}
+
+// Storage implements StateReader with cache hit/miss metrics reporting.
+func (r *meteredReaderWithCache) Storage(addr common.Address, slot common.Hash) (common.Hash, error) {
+	value, incache, err := r.readerWithCache.storage(addr, slot)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	if incache {
+		rpcStateStorageCacheHitMeter.Mark(1)
+	} else {
+		rpcStateStorageCacheMissMeter.Mark(1)
+	}
+	return value, nil
+}
+
 type readerWithCacheStats struct {
 	*readerWithCache
 	accountHit  atomic.Int64
