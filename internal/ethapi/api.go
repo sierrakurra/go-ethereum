@@ -348,6 +348,20 @@ func (api *BlockChainAPI) BlockNumber() hexutil.Uint64 {
 // given block number. The rpc.LatestBlockNumber and rpc.PendingBlockNumber meta
 // block numbers are also allowed.
 func (api *BlockChainAPI) GetBalance(ctx context.Context, address common.Address, blockNrOrHash rpc.BlockNumberOrHash) (*hexutil.Big, error) {
+	if reader, ok, err := tryReadOnlyStateReader(ctx, api.b, blockNrOrHash); err != nil {
+		return nil, err
+	} else if ok {
+
+		account, err := reader.Account(address)
+		if err != nil {
+			return nil, err
+		}
+		if account == nil || account.Balance == nil {
+			zero := new(big.Int)
+			return (*hexutil.Big)(zero), nil
+		}
+		return (*hexutil.Big)(account.Balance.ToBig()), nil
+	}
 	state, _, err := api.b.StateAndHeaderByNumberOrHash(ctx, blockNrOrHash)
 	if state == nil || err != nil {
 		return nil, err
@@ -626,6 +640,15 @@ func (api *BlockChainAPI) GetStorageAt(ctx context.Context, address common.Addre
 	key, _, err := decodeHash(hexKey)
 	if err != nil {
 		return nil, fmt.Errorf("unable to decode storage key: %s", err)
+	}
+	if reader, ok, err := tryReadOnlyStateReader(ctx, api.b, blockNrOrHash); err != nil {
+		return nil, err
+	} else if ok {
+		value, err := reader.Storage(address, key)
+		if err != nil {
+			return nil, err
+		}
+		return value[:], nil
 	}
 	state, _, err := api.b.StateAndHeaderByNumberOrHash(ctx, blockNrOrHash)
 	if state == nil || err != nil {
@@ -1458,6 +1481,19 @@ func (api *TransactionAPI) GetTransactionCount(ctx context.Context, address comm
 		nonce, err := api.b.GetPoolNonce(ctx, address)
 		if err != nil {
 			return nil, err
+		}
+		return (*hexutil.Uint64)(&nonce), nil
+	}
+	if reader, ok, err := tryReadOnlyStateReader(ctx, api.b, blockNrOrHash); err != nil {
+		return nil, err
+	} else if ok {
+		account, err := reader.Account(address)
+		if err != nil {
+			return nil, err
+		}
+		nonce := uint64(0)
+		if account != nil {
+			nonce = account.Nonce
 		}
 		return (*hexutil.Uint64)(&nonce), nil
 	}

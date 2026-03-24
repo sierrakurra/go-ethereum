@@ -18,6 +18,7 @@ package state
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/lru"
@@ -42,12 +43,6 @@ const (
 
 	// Number of address->curve point associations to keep.
 	pointCacheSize = 4096
-
-	// Number of state roots for which to keep a shared reader cache.
-	//
-	// Each root keeps a readerWithCache instance that is reused across
-	// concurrent read-only consumers (e.g. RPC state queries).
-	stateReaderCacheSize = 32
 )
 
 // Database wraps access to tries and contract code.
@@ -165,7 +160,7 @@ type CachingDB struct {
 	snap          *snapshot.Tree
 	codeCache     *lru.SizeConstrainedCache[common.Hash, []byte]
 	codeSizeCache *lru.Cache[common.Hash, int]
-	readerCache   *lru.Cache[common.Hash, Reader]
+	readerCache   sync.Map // map[common.Hash]Reader
 	pointCache    *utils.PointCache
 
 	// Transition-specific fields
@@ -180,7 +175,6 @@ func NewDatabase(triedb *triedb.Database, snap *snapshot.Tree) *CachingDB {
 		snap:                   snap,
 		codeCache:              lru.NewSizeConstrainedCache[common.Hash, []byte](codeCacheSize),
 		codeSizeCache:          lru.NewCache[common.Hash, int](codeSizeCacheSize),
-		readerCache:            lru.NewCache[common.Hash, Reader](stateReaderCacheSize),
 		pointCache:             utils.NewPointCache(pointCacheSize),
 		TransitionStatePerRoot: lru.NewCache[common.Hash, *overlay.TransitionState](1000),
 	}
@@ -234,18 +228,23 @@ func (db *CachingDB) Reader(stateRoot common.Hash) (Reader, error) {
 // root. The returned reader includes a local account/storage cache and can be
 // reused safely across concurrent read-only consumers.
 func (db *CachingDB) ReaderWithCache(stateRoot common.Hash) (Reader, error) {
-	if cached, ok := db.readerCache.Get(stateRoot); ok {
-		rpcStateReaderCacheHitMeter.Mark(1)
-		return cached, nil
+	if cached, ok := db.readerCache.Load(stateRoot); ok {
+		//log.Info("Cache for stateRoot " + stateRoot.String() + " exists, returning it")
+		// rpcStateReaderCacheHitMeter.Mark(1)
+		return cached.(Reader), nil
 	}
-	rpcStateReaderCacheMissMeter.Mark(1)
+	// rpcStateReaderCacheMissMeter.Mark(1)
 	reader, err := db.Reader(stateRoot)
 	if err != nil {
 		return nil, err
 	}
-	metered := newMeteredReaderWithCache(newReaderWithCache(reader))
-	db.readerCache.Add(stateRoot, metered)
-	return metered, nil
+	//log.Info("Cache for stateRoot " + stateRoot.String() + " doesn't exists, creating and returning it")
+	cachedReader := newReaderWithCache(reader)
+	// Avoid duplicate insertion under races and return a single shared instance.
+	if shared, loaded := db.readerCache.LoadOrStore(stateRoot, cachedReader); loaded {
+		return shared.(Reader), nil
+	}
+	return cachedReader, nil
 }
 
 // ReadersWithCacheStats creates a pair of state readers sharing the same internal cache and

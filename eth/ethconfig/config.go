@@ -72,6 +72,7 @@ var Defaults = Config{
 	RPCTxFeeCap:          1, // 1 ether
 	TxSyncDefaultTimeout: 20 * time.Second,
 	TxSyncMaxTimeout:     1 * time.Minute,
+	StatePreloadFile:     "",
 }
 
 //go:generate go run github.com/fjl/gencodec -type Config -formats toml -out gen_config.go
@@ -124,6 +125,9 @@ type Config struct {
 	DatabaseCache      int
 	DatabaseFreezer    string
 	DatabaseEra        string
+
+	// Cache options
+	StatePreloadFile string `toml:",omitempty"`
 
 	TrieCleanCache int
 	TrieDirtyCache int

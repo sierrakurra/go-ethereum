@@ -417,29 +417,16 @@ type readerWithCache struct {
 	Reader // safe for concurrent read
 
 	// Previously resolved state entries.
-	accounts    map[common.Address]*types.StateAccount
-	accountLock sync.RWMutex
+	accounts sync.Map // map[common.Address]*types.StateAccount
 
-	// List of storage buckets, each of which is thread-safe.
-	// This reader is typically used in scenarios requiring concurrent
-	// access to storage. Using multiple buckets helps mitigate
-	// the overhead caused by locking.
-	storageBuckets [16]struct {
-		lock     sync.RWMutex
-		storages map[common.Address]map[common.Hash]common.Hash
-	}
+	// Per-account slot caches.
+	// Key: common.Address, Value: *sync.Map (slot->common.Hash)
+	storages sync.Map
 }
 
 // newReaderWithCache constructs the reader with local cache.
 func newReaderWithCache(reader Reader) *readerWithCache {
-	r := &readerWithCache{
-		Reader:   reader,
-		accounts: make(map[common.Address]*types.StateAccount),
-	}
-	for i := range r.storageBuckets {
-		r.storageBuckets[i].storages = make(map[common.Address]map[common.Hash]common.Hash)
-	}
-	return r
+	return &readerWithCache{Reader: reader}
 }
 
 // account retrieves the account specified by the address along with a flag
@@ -449,10 +436,9 @@ func newReaderWithCache(reader Reader) *readerWithCache {
 // An error will be returned if the state is corrupted in the underlying reader.
 func (r *readerWithCache) account(addr common.Address) (*types.StateAccount, bool, error) {
 	// Try to resolve the requested account in the local cache
-	r.accountLock.RLock()
-	acct, ok := r.accounts[addr]
-	r.accountLock.RUnlock()
-	if ok {
+	if cached, ok := r.accounts.Load(addr); ok {
+		//log.Info("Returning cached account for address " + addr.String())
+		acct, _ := cached.(*types.StateAccount)
 		return acct, true, nil
 	}
 	// Try to resolve the requested account from the underlying reader
@@ -460,9 +446,8 @@ func (r *readerWithCache) account(addr common.Address) (*types.StateAccount, boo
 	if err != nil {
 		return nil, false, err
 	}
-	r.accountLock.Lock()
-	r.accounts[addr] = acct
-	r.accountLock.Unlock()
+	//log.Info("Account for address " + addr.String() + " not found. Reading from db, saving to cache and returning it")
+	r.accounts.Store(addr, acct)
 	return acct, false, nil
 }
 
@@ -479,35 +464,24 @@ func (r *readerWithCache) Account(addr common.Address) (*types.StateAccount, err
 // with a flag indicating whether it's found in the cache or not. The returned
 // storage slot might be empty if it's not existent.
 func (r *readerWithCache) storage(addr common.Address, slot common.Hash) (common.Hash, bool, error) {
-	var (
-		value  common.Hash
-		ok     bool
-		bucket = &r.storageBuckets[addr[0]&0x0f]
-	)
 	// Try to resolve the requested storage slot in the local cache
-	bucket.lock.RLock()
-	slots, ok := bucket.storages[addr]
-	if ok {
-		value, ok = slots[slot]
-	}
-	bucket.lock.RUnlock()
-	if ok {
-		return value, true, nil
+	if slotsAny, ok := r.storages.Load(addr); ok {
+		slots := slotsAny.(*sync.Map)
+		if cached, ok := slots.Load(slot); ok {
+			value := cached.(common.Hash)
+			//log.Info("Slot for account address " + addr.String() + " and slot address " + slot.String() + " found in cache. Returning it")
+			return value, true, nil
+		}
 	}
 	// Try to resolve the requested storage slot from the underlying reader
 	value, err := r.Reader.Storage(addr, slot)
 	if err != nil {
 		return common.Hash{}, false, err
 	}
-	bucket.lock.Lock()
-	slots, ok = bucket.storages[addr]
-	if !ok {
-		slots = make(map[common.Hash]common.Hash)
-		bucket.storages[addr] = slots
-	}
-	slots[slot] = value
-	bucket.lock.Unlock()
-
+	slotsAny, _ := r.storages.LoadOrStore(addr, &sync.Map{})
+	slots := slotsAny.(*sync.Map)
+	slots.Store(slot, value)
+	//log.Info("Slot for account address " + addr.String() + " and slot address " + slot.String() + " not found. Reading from db, saving to cache and returning it")
 	return value, false, nil
 }
 
@@ -539,9 +513,9 @@ func (r *meteredReaderWithCache) Account(addr common.Address) (*types.StateAccou
 		return nil, err
 	}
 	if incache {
-		rpcStateAccountCacheHitMeter.Mark(1)
+		// rpcStateAccountCacheHitMeter.Mark(1)
 	} else {
-		rpcStateAccountCacheMissMeter.Mark(1)
+		// rpcStateAccountCacheMissMeter.Mark(1)
 	}
 	return account, nil
 }
@@ -553,9 +527,9 @@ func (r *meteredReaderWithCache) Storage(addr common.Address, slot common.Hash) 
 		return common.Hash{}, err
 	}
 	if incache {
-		rpcStateStorageCacheHitMeter.Mark(1)
+		// rpcStateStorageCacheHitMeter.Mark(1)
 	} else {
-		rpcStateStorageCacheMissMeter.Mark(1)
+		// rpcStateStorageCacheMissMeter.Mark(1)
 	}
 	return value, nil
 }

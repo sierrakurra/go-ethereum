@@ -445,6 +445,37 @@ func (api *DebugAPI) GetTrieFlushInterval() (string, error) {
 	return api.eth.blockchain.GetTrieFlushInterval().String(), nil
 }
 
+func (api *DebugAPI) PreloadStateCache(ctx context.Context, file string, blockTag *rpc.BlockNumberOrHash) (map[string]interface{}, error) {
+	target := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
+	if blockTag != nil {
+		target = *blockTag
+		log.Info("PRELOAD_DEBUG: Running preload with set block tag = " + target.String())
+	} else {
+		log.Info("PRELOAD_DEBUG: Running preload on latest block = " + target.String())
+	}
+
+	header, err := api.eth.APIBackend.HeaderByNumberOrHash(ctx, target)
+
+	if err != nil {
+		return nil, err
+	}
+
+	if header == nil {
+		return nil, fmt.Errorf("header not found for %s", target.String())
+	}
+
+	stats, err := api.eth.preloadStateCacheFromFile(file, header.Root)
+	if err != nil {
+		return nil, err
+	}
+
+	return map[string]interface{}{
+		"blockNumber": header.Number.String(),
+		"root":        header.Root,
+		"stats":       stats,
+	}, nil
+}
+
 // StateSize returns the current state size statistics from the state size tracker.
 // Returns an error if the state size tracker is not initialized or if stats are not ready.
 func (api *DebugAPI) StateSize(blockHashOrNumber *rpc.BlockNumberOrHash) (interface{}, error) {

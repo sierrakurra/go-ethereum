@@ -524,6 +524,13 @@ var (
 		Category: flags.PerfCategory,
 	}
 
+	StateCachePreloadFileFlag = &cli.StringFlag{
+		Name:     "state.preload.file",
+		Usage:    "Path to file with addresses of accounts/slots to prewarm cache",
+		Category: flags.EthCategory,
+		Value:    ethconfig.Defaults.StatePreloadFile,
+	}
+
 	// Miner settings
 	MinerGasLimitFlag = &cli.Uint64Flag{
 		Name:     "miner.gaslimit",
@@ -1725,6 +1732,13 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 	if ctx.IsSet(CacheLogSizeFlag.Name) {
 		cfg.FilterLogCacheSize = ctx.Int(CacheLogSizeFlag.Name)
 	}
+
+	if ctx.IsSet(StateCachePreloadFileFlag.Name) {
+		filePath := ctx.String(StateCachePreloadFileFlag.Name)
+		log.Info("AMOUREFLARE: State preload file flag is defined, assigning to config field = " + filePath)
+		cfg.StatePreloadFile = filePath
+	}
+
 	if ctx.IsSet(RPCGlobalLogQueryLimit.Name) {
 		cfg.LogQueryLimit = ctx.Int(RPCGlobalLogQueryLimit.Name)
 	}

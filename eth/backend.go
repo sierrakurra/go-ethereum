@@ -447,6 +447,27 @@ func (s *Ethereum) Start() error {
 	// Regularly update shutdown marker
 	s.shutdownTracker.Start()
 
+	// Preloading data to cache from preload config file
+	if s.config.StatePreloadFile != "" {
+		start := time.Now()
+		head := s.blockchain.CurrentBlock()
+
+		if head == nil {
+			log.Warn("State cache preload skipped: no current head")
+		} else {
+			root := head.Root
+			log.Info("Start state cache preload", "file", s.config.StatePreloadFile, "block", head.Number, "root", root)
+
+			if stats, err := s.preloadStateCacheFromFile(s.config.StatePreloadFile, root); err != nil {
+				log.Warn("State cache preload failed", "file", s.config.StatePreloadFile, "err", err)
+			} else {
+				log.Info("State cache preload finished", "file", s.config.StatePreloadFile, "stats", stats, "elapsed", common.PrettyDuration(time.Since(start)))
+			}
+		}
+	} else {
+		log.Info("State cache preload won't be run, no file path in config set")
+	}
+
 	// Start the networking layer
 	s.handler.Start(s.p2pServer.MaxPeers)
 

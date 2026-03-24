@@ -109,6 +109,7 @@ var (
 		utils.CacheLogSizeFlag,
 		utils.FDLimitFlag,
 		utils.CryptoKZGFlag,
+		utils.StateCachePreloadFileFlag,
 		utils.ListenPortFlag,
 		utils.DiscoveryPortFlag,
 		utils.MaxPeersFlag,
@@ -340,6 +341,7 @@ func geth(ctx *cli.Context) error {
 // startNode boots up the system node and all registered protocols, after which
 // it starts the RPC/IPC interfaces and the miner.
 func startNode(ctx *cli.Context, stack *node.Node, isConsole bool) {
+	log.Info("AMOUREFLARE: Starting modified node with custom caching and temp balance...")
 	// Start up the node itself
 	utils.StartNode(ctx, stack, isConsole)
 
