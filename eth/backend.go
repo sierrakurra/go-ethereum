@@ -449,19 +449,33 @@ func (s *Ethereum) Start() error {
 
 	// Preloading data to cache from preload config file
 	if s.config.StatePreloadFile != "" {
-		start := time.Now()
-		head := s.blockchain.CurrentBlock()
-
-		if head == nil {
-			log.Warn("State cache preload skipped: no current head")
+		entries, parseStats, err := loadStatePreloadEntriesFromFile(s.config.StatePreloadFile)
+		if err != nil {
+			log.Warn("State cache preload failed", "file", s.config.StatePreloadFile, "err", err)
 		} else {
-			root := head.Root
-			log.Info("Start state cache preload", "file", s.config.StatePreloadFile, "block", head.Number, "root", root)
+			s.blockchain.SetTrackedPrefetchEntries(entries)
+			log.Info("Configured tracked state prefetch entries",
+				"file", s.config.StatePreloadFile,
+				"entries", parseStats.Entries,
+				"tracked", len(entries),
+				"invalid_addr", parseStats.InvalidAddr,
+				"invalid_slot", parseStats.InvalidSlot,
+			)
 
-			if stats, err := s.preloadStateCacheFromFile(s.config.StatePreloadFile, root); err != nil {
-				log.Warn("State cache preload failed", "file", s.config.StatePreloadFile, "err", err)
+			start := time.Now()
+			head := s.blockchain.CurrentBlock()
+
+			if head == nil {
+				log.Warn("State cache preload skipped: no current head")
 			} else {
-				log.Info("State cache preload finished", "file", s.config.StatePreloadFile, "stats", stats, "elapsed", common.PrettyDuration(time.Since(start)))
+				root := head.Root
+				log.Info("Start state cache preload", "file", s.config.StatePreloadFile, "block", head.Number, "root", root)
+
+				if stats, err := s.preloadStateCache(root, entries, parseStats); err != nil {
+					log.Warn("State cache preload failed", "file", s.config.StatePreloadFile, "err", err)
+				} else {
+					log.Info("State cache preload finished", "file", s.config.StatePreloadFile, "stats", stats, "elapsed", common.PrettyDuration(time.Since(start)))
+				}
 			}
 		}
 	} else {

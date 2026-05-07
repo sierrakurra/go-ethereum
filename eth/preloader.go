@@ -1,13 +1,12 @@
 package eth
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/log"
 )
 
@@ -32,25 +31,21 @@ type preloadStats struct {
 	ReadErrors  int `json:"read_errors"`
 }
 
-func (s *Ethereum) preloadStateCacheFromFile(path string, root common.Hash) (preloadStats, error) {
+func loadStatePreloadEntriesFromFile(path string) ([]state.PrefetchEntry, preloadStats, error) {
 	var stats preloadStats
 	raw, err := os.ReadFile(path)
 
 	if err != nil {
-		return stats, fmt.Errorf("read preload file: %w", err)
+		return nil, stats, fmt.Errorf("read preload file: %w", err)
 	}
 
 	var cfg statePreloadConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return stats, fmt.Errorf("decode preload json: %w", err)
-	}
-
-	reader, err := s.blockchain.StateReaderAtWithSharedCache(root)
-	if err != nil {
-		return stats, fmt.Errorf("create shared reader: %w", err)
+		return nil, stats, fmt.Errorf("decode preload json: %w", err)
 	}
 
 	stats.Entries = len(cfg.Entries)
+	entries := make([]state.PrefetchEntry, 0, len(cfg.Entries))
 
 	for _, e := range cfg.Entries {
 		if !common.IsHexAddress(e.Address) {
@@ -59,42 +54,37 @@ func (s *Ethereum) preloadStateCacheFromFile(path string, root common.Hash) (pre
 		}
 
 		addr := common.HexToAddress(e.Address)
-		acct, err := reader.Account(addr)
-
-		if err != nil {
-			stats.ReadErrors++
-			continue
-		}
-		stats.Accounts++
-
 		warmCode := true
 		if e.WarmCode != nil {
 			warmCode = *e.WarmCode
 		}
 
-		if warmCode && acct != nil && len(acct.CodeHash) > 0 && !bytes.Equal(acct.CodeHash, types.EmptyCodeHash[:]) {
-			if _, err := reader.Code(addr, common.BytesToHash(acct.CodeHash)); err != nil {
-				stats.ReadErrors++
-			} else {
-				stats.Codes++
-			}
-		}
-
+		entry := state.PrefetchEntry{Address: addr, WarmCode: warmCode}
 		for _, sh := range e.Slots {
 			var slot common.Hash
 			if err := slot.UnmarshalText([]byte(sh)); err != nil {
 				stats.InvalidSlot++
 				continue
 			}
-
-			_, err := reader.Storage(addr, slot)
-			if err != nil {
-				stats.ReadErrors++
-			} else {
-				stats.Slots++
-			}
+			entry.Slots = append(entry.Slots, slot)
 		}
+		entries = append(entries, entry)
 	}
+	return entries, stats, nil
+}
+
+func (s *Ethereum) preloadStateCache(root common.Hash, entries []state.PrefetchEntry, stats preloadStats) (preloadStats, error) {
+	if stats.Entries == 0 {
+		stats.Entries = len(entries)
+	}
+	prefetchStats, err := s.blockchain.PrefetchStateEntries(root, entries)
+	if err != nil {
+		return stats, fmt.Errorf("prefetch state entries: %w", err)
+	}
+	stats.Accounts = prefetchStats.Accounts
+	stats.Codes = prefetchStats.Codes
+	stats.Slots = prefetchStats.Slots
+	stats.ReadErrors = prefetchStats.ReadErrors
 
 	log.Info("State preload completed",
 		"root", root,
@@ -107,4 +97,12 @@ func (s *Ethereum) preloadStateCacheFromFile(path string, root common.Hash) (pre
 		"read_errors", stats.ReadErrors,
 	)
 	return stats, nil
+}
+
+func (s *Ethereum) preloadStateCacheFromFile(path string, root common.Hash) (preloadStats, error) {
+	entries, stats, err := loadStatePreloadEntriesFromFile(path)
+	if err != nil {
+		return stats, err
+	}
+	return s.preloadStateCache(root, entries, stats)
 }

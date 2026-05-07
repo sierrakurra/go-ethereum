@@ -167,6 +167,23 @@ type CachingDB struct {
 	TransitionStatePerRoot *lru.Cache[common.Hash, *overlay.TransitionState]
 }
 
+// PrefetchEntry defines what should be proactively warmed in the shared reader
+// cache for a particular account.
+type PrefetchEntry struct {
+	Address  common.Address
+	WarmCode bool
+	Slots    []common.Hash
+}
+
+// PrefetchStats summarizes the amount of data warmed into the cache.
+type PrefetchStats struct {
+	Entries    int
+	Accounts   int
+	Codes      int
+	Slots      int
+	ReadErrors int
+}
+
 // NewDatabase creates a state database with the provided data sources.
 func NewDatabase(triedb *triedb.Database, snap *snapshot.Tree) *CachingDB {
 	return &CachingDB{
@@ -257,6 +274,46 @@ func (db *CachingDB) ReadersWithCacheStats(stateRoot common.Hash) (ReaderWithSta
 	}
 	shared := newReaderWithCache(reader)
 	return newReaderWithCacheStats(shared), newReaderWithCacheStats(shared), nil
+}
+
+// PrefetchEntries warms account/code/storage data for the provided entries into
+// the shared reader cache associated with the specified state root.
+func (db *CachingDB) PrefetchEntries(stateRoot common.Hash, entries []PrefetchEntry) (PrefetchStats, error) {
+	stats := PrefetchStats{Entries: len(entries)}
+	if len(entries) == 0 {
+		return stats, nil
+	}
+	reader, err := db.ReaderWithCache(stateRoot)
+	if err != nil {
+		return stats, err
+	}
+	for _, entry := range entries {
+		account, err := reader.Account(entry.Address)
+		if err != nil {
+			stats.ReadErrors++
+			continue
+		}
+		stats.Accounts++
+
+		if entry.WarmCode && account != nil {
+			codeHash := common.BytesToHash(account.CodeHash)
+			if codeHash != types.EmptyCodeHash {
+				if _, err := reader.Code(entry.Address, codeHash); err != nil {
+					stats.ReadErrors++
+				} else {
+					stats.Codes++
+				}
+			}
+		}
+		for _, slot := range entry.Slots {
+			if _, err := reader.Storage(entry.Address, slot); err != nil {
+				stats.ReadErrors++
+			} else {
+				stats.Slots++
+			}
+		}
+	}
+	return stats, nil
 }
 
 // OpenTrie opens the main account trie at a specific root hash.

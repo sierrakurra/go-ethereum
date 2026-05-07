@@ -474,6 +474,12 @@ web3._extend({
 			params: 1,
 			inputFormatter: [null],
 		}),
+		new web3._extend.Method({
+			name: 'preloadStateCache',
+			call: 'debug_preloadStateCache',
+			params: 2,
+			inputFormatter: [null, null],
+		}),
 	],
 	properties: []
 });

@@ -271,6 +271,11 @@ type txLookup struct {
 	transaction *types.Transaction
 }
 
+type trackedPrefetchTask struct {
+	root    common.Hash
+	entries []state.PrefetchEntry
+}
+
 // BlockChain represents the canonical chain given a database with a genesis
 // block. The Blockchain manages chain imports, reverts, chain reorganisations.
 //
@@ -338,6 +343,12 @@ type BlockChain struct {
 	stateSizer *state.SizeTracker // State size tracking
 
 	lastForkReadyAlert time.Time // Last time there was a fork readiness print out
+
+	trackedPrefetchMu      sync.RWMutex
+	trackedPrefetchEntries []state.PrefetchEntry
+	trackedPrefetchTasks   chan trackedPrefetchTask
+	trackedPrefetchStop    chan struct{}
+	trackedPrefetchWG      sync.WaitGroup
 }
 
 // NewBlockChain returns a fully initialised block chain using information
@@ -385,6 +396,9 @@ func NewBlockChain(db ethdb.Database, genesis *Genesis, engine consensus.Engine,
 		txLookupCache: lru.NewCache[common.Hash, txLookup](txLookupCacheLimit),
 		engine:        engine,
 		logger:        cfg.VmConfig.Tracer,
+
+		trackedPrefetchTasks: make(chan trackedPrefetchTask, 1),
+		trackedPrefetchStop:  make(chan struct{}),
 	}
 	bc.hc, err = NewHeaderChain(db, chainConfig, engine, bc.insertStopped)
 	if err != nil {
@@ -540,6 +554,7 @@ func NewBlockChain(db ethdb.Database, genesis *Genesis, engine consensus.Engine,
 			log.Info("Failed to setup size tracker", "err", err)
 		}
 	}
+	bc.startTrackedPrefetchWorker()
 	return bc, nil
 }
 
@@ -1270,6 +1285,8 @@ func (bc *BlockChain) stopWithoutSaving() {
 	if bc.stateSizer != nil {
 		bc.stateSizer.Stop()
 	}
+	close(bc.trackedPrefetchStop)
+	bc.trackedPrefetchWG.Wait()
 	// Now wait for all chain modifications to end and persistent goroutines to exit.
 	//
 	// Note: Close waits for the mutex to become available, i.e. any running chain
@@ -1586,6 +1603,96 @@ func (bc *BlockChain) writeKnownBlock(block *types.Block) error {
 	return nil
 }
 
+func clonePrefetchEntries(entries []state.PrefetchEntry) []state.PrefetchEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	cloned := make([]state.PrefetchEntry, len(entries))
+	for i, entry := range entries {
+		cloned[i] = state.PrefetchEntry{
+			Address:  entry.Address,
+			WarmCode: entry.WarmCode,
+			Slots:    slices.Clone(entry.Slots),
+		}
+	}
+	return cloned
+}
+
+func (bc *BlockChain) startTrackedPrefetchWorker() {
+	bc.trackedPrefetchWG.Add(1)
+	go func() {
+		defer bc.trackedPrefetchWG.Done()
+		for {
+			select {
+			case task := <-bc.trackedPrefetchTasks:
+				stats, err := bc.statedb.PrefetchEntries(task.root, task.entries)
+				if err != nil {
+					log.Debug("Tracked state prefetch failed", "root", task.root, "entries", len(task.entries), "err", err)
+					continue
+				}
+				log.Debug("Tracked state prefetch completed",
+					"root", task.root,
+					"entries", stats.Entries,
+					"accounts", stats.Accounts,
+					"codes", stats.Codes,
+					"slots", stats.Slots,
+					"read_errors", stats.ReadErrors,
+				)
+			case <-bc.trackedPrefetchStop:
+				return
+			}
+		}
+	}()
+}
+
+// SetTrackedPrefetchEntries configures addresses and slots that should be
+// proactively warmed whenever one of the tracked addresses is mutated.
+func (bc *BlockChain) SetTrackedPrefetchEntries(entries []state.PrefetchEntry) {
+	bc.trackedPrefetchMu.Lock()
+	bc.trackedPrefetchEntries = clonePrefetchEntries(entries)
+	bc.trackedPrefetchMu.Unlock()
+}
+
+func (bc *BlockChain) maybeEnqueueTrackedPrefetch(root common.Hash, update interface{ HasAddress(common.Address) bool }) {
+	if update == nil || bc.stopping.Load() {
+		return
+	}
+	bc.trackedPrefetchMu.RLock()
+	if len(bc.trackedPrefetchEntries) == 0 {
+		bc.trackedPrefetchMu.RUnlock()
+		return
+	}
+	filtered := make([]state.PrefetchEntry, 0, len(bc.trackedPrefetchEntries))
+	for _, entry := range bc.trackedPrefetchEntries {
+		if update.HasAddress(entry.Address) {
+			filtered = append(filtered, state.PrefetchEntry{
+				Address:  entry.Address,
+				WarmCode: entry.WarmCode,
+				Slots:    slices.Clone(entry.Slots),
+			})
+		}
+	}
+	bc.trackedPrefetchMu.RUnlock()
+	if len(filtered) == 0 {
+		return
+	}
+	task := trackedPrefetchTask{root: root, entries: filtered}
+
+	select {
+	case bc.trackedPrefetchTasks <- task:
+	default:
+		// Keep only the newest task to avoid lagging behind head updates.
+		select {
+		case <-bc.trackedPrefetchTasks:
+		default:
+		}
+		select {
+		case bc.trackedPrefetchTasks <- task:
+		default:
+		}
+	}
+}
+
 // writeBlockWithState writes block, metadata and corresponding state data to the
 // database.
 func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.Receipt, statedb *state.StateDB) error {
@@ -1612,6 +1719,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	if bc.stateSizer != nil {
 		bc.stateSizer.Notify(stateUpdate)
 	}
+	bc.maybeEnqueueTrackedPrefetch(root, stateUpdate)
 	// If node is running in path mode, skip explicit gc operation
 	// which is unnecessary in this mode.
 	if bc.triedb.Scheme() == rawdb.PathScheme {

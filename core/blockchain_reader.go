@@ -435,6 +435,11 @@ func (bc *BlockChain) StateReaderAtWithSharedCache(root common.Hash) (state.Read
 	return bc.statedb.ReaderWithCache(root)
 }
 
+// PrefetchStateEntries warms shared reader cache entries for the given state root.
+func (bc *BlockChain) PrefetchStateEntries(root common.Hash, entries []state.PrefetchEntry) (state.PrefetchStats, error) {
+	return bc.statedb.PrefetchEntries(root, entries)
+}
+
 // HistoricState returns a historic state specified by the given root.
 // Live states are not available and won't be served, please use `State`
 // or `StateAt` instead.

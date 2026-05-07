@@ -91,6 +91,15 @@ func (sc *stateUpdate) empty() bool {
 	return sc.originRoot == sc.root
 }
 
+// HasAddress reports whether the account at addr was mutated in this update.
+func (sc *stateUpdate) HasAddress(addr common.Address) bool {
+	if sc == nil {
+		return false
+	}
+	_, found := sc.accountsOrigin[addr]
+	return found
+}
+
 // newStateUpdate constructs a state update object by identifying the differences
 // between two states through state execution. It combines the specified account
 // deletions and account updates to create a complete state update.
