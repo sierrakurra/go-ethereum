@@ -20,9 +20,25 @@ import (
 	"maps"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/trie/trienode"
 	"github.com/ethereum/go-ethereum/triedb"
 )
+
+type StateUpdateSnapshot interface {
+	HasAccountAddress(addr common.Address) bool
+	HasStorageSlot(contractAddr common.Address, slotKey common.Hash) bool
+	HasCode(contractAddr common.Address) bool
+	IsEmpty() bool
+
+	// OriginRoot and Root bracket the state transition this update describes.
+	OriginRoot() common.Hash
+	Root() common.Hash
+
+	// ApplyToStateCache advances the supplied cross-block cache by applying the
+	// point invalidations implied by this update. A nil cache is a no-op.
+	ApplyToStateCache(cache *StateCache)
+}
 
 // contractCode represents a contract code with associated metadata.
 type contractCode struct {
@@ -89,6 +105,66 @@ type stateUpdate struct {
 // empty returns a flag indicating the state transition is empty or not.
 func (sc *stateUpdate) empty() bool {
 	return sc.originRoot == sc.root
+}
+
+func (sc *stateUpdate) HasAccountAddress(addr common.Address) bool {
+	return sc.HasAddress(addr)
+}
+
+func (sc *stateUpdate) HasStorageSlot(contractAddr common.Address, slotKey common.Hash) bool {
+	if sc == nil {
+		return false
+	}
+
+	if _, foundContactStorageUpdate := sc.storagesOrigin[contractAddr]; !foundContactStorageUpdate {
+		return false
+	}
+
+	targetSlotAddr := slotKey
+	if !sc.rawStorageKey {
+		targetSlotAddr = crypto.Keccak256Hash(slotKey.Bytes())
+	}
+
+	_, foundStorageSlotUpdate := sc.storagesOrigin[contractAddr][targetSlotAddr]
+	return foundStorageSlotUpdate
+}
+
+func (sc *stateUpdate) HasCode(addr common.Address) bool {
+	if sc == nil {
+		return false
+	}
+	_, found := sc.codes[addr]
+	return found
+}
+
+func (sc *stateUpdate) IsEmpty() bool {
+	return sc.empty()
+}
+
+// OriginRoot returns the state root before this update was applied.
+func (sc *stateUpdate) OriginRoot() common.Hash {
+	if sc == nil {
+		return common.Hash{}
+	}
+	return sc.originRoot
+}
+
+// Root returns the state root after this update was applied.
+func (sc *stateUpdate) Root() common.Hash {
+	if sc == nil {
+		return common.Hash{}
+	}
+	return sc.root
+}
+
+// ApplyToStateCache advances the cross-block cache by applying the structured
+// change set derived from this update. It is the entry point used by the
+// blockchain after a block has been committed.
+func (sc *stateUpdate) ApplyToStateCache(cache *StateCache) {
+	if sc == nil || cache == nil {
+		return
+	}
+	cache.Apply(sc.changeSet())
 }
 
 // HasAddress reports whether the account at addr was mutated in this update.
