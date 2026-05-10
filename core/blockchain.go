@@ -198,6 +198,10 @@ type BlockChainConfig struct {
 
 	// StateSizeTracking indicates whether the state size tracking is enabled.
 	StateSizeTracking bool
+
+	// StateCacheConfig, when non-nil, enables the cross-block TTL read cache that
+	// accelerates read-only RPC queries served against the chain head.
+	StateCacheConfig *state.StateCacheConfig
 }
 
 // DefaultConfig returns the default config.
@@ -527,6 +531,16 @@ func NewBlockChain(db ethdb.Database, genesis *Genesis, engine consensus.Engine,
 		}
 	}
 	bc.setupSnapshot()
+
+	// Enable the cross-block read cache and anchor it to the current chain head
+	// so that "latest" RPC queries are served from it immediately.
+	if bc.cfg.StateCacheConfig != nil {
+		sc := bc.statedb.EnableStateCache(*bc.cfg.StateCacheConfig, state.NewCacheMetricsStorage())
+		if head := bc.CurrentBlock(); head != nil {
+			sc.Reset(head.Root)
+		}
+		log.Info("Enabled cross-block state read cache")
+	}
 
 	// Rewind the chain in case of an incompatible config upgrade.
 	if compatErr != nil {
@@ -1287,6 +1301,10 @@ func (bc *BlockChain) stopWithoutSaving() {
 	}
 	close(bc.trackedPrefetchStop)
 	bc.trackedPrefetchWG.Wait()
+	// Stop the cross-block cache janitors if the cache is enabled.
+	if sc := bc.statedb.StateCache(); sc != nil {
+		sc.Stop()
+	}
 	// Now wait for all chain modifications to end and persistent goroutines to exit.
 	//
 	// Note: Close waits for the mutex to become available, i.e. any running chain
@@ -1653,7 +1671,7 @@ func (bc *BlockChain) SetTrackedPrefetchEntries(entries []state.PrefetchEntry) {
 	bc.trackedPrefetchMu.Unlock()
 }
 
-func (bc *BlockChain) maybeEnqueueTrackedPrefetch(root common.Hash, update interface{ HasAddress(common.Address) bool }) {
+func (bc *BlockChain) maybeEnqueueTrackedPrefetch(root common.Hash, update state.StateUpdateSnapshot) {
 	if update == nil || bc.stopping.Load() {
 		return
 	}
@@ -1664,7 +1682,7 @@ func (bc *BlockChain) maybeEnqueueTrackedPrefetch(root common.Hash, update inter
 	}
 	filtered := make([]state.PrefetchEntry, 0, len(bc.trackedPrefetchEntries))
 	for _, entry := range bc.trackedPrefetchEntries {
-		if update.HasAddress(entry.Address) {
+		if update.HasAccountAddress(entry.Address) {
 			filtered = append(filtered, state.PrefetchEntry{
 				Address:  entry.Address,
 				WarmCode: entry.WarmCode,
@@ -1720,6 +1738,12 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		bc.stateSizer.Notify(stateUpdate)
 	}
 	bc.maybeEnqueueTrackedPrefetch(root, stateUpdate)
+	// Advance the cross-block read cache by applying the committed diff. This
+	// keeps cached state for the new head warm while invalidating only the
+	// entities mutated by this block.
+	if sc := bc.statedb.StateCache(); sc != nil {
+		stateUpdate.ApplyToStateCache(sc)
+	}
 	// If node is running in path mode, skip explicit gc operation
 	// which is unnecessary in this mode.
 	if bc.triedb.Scheme() == rawdb.PathScheme {

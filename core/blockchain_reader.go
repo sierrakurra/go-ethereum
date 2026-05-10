@@ -17,6 +17,7 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math/big"
@@ -438,6 +439,53 @@ func (bc *BlockChain) StateReaderAtWithSharedCache(root common.Hash) (state.Read
 // PrefetchStateEntries warms shared reader cache entries for the given state root.
 func (bc *BlockChain) PrefetchStateEntries(root common.Hash, entries []state.PrefetchEntry) (state.PrefetchStats, error) {
 	return bc.statedb.PrefetchEntries(root, entries)
+}
+
+// CrossBlockCache returns the cross-block read cache, or nil if it is not enabled.
+func (bc *BlockChain) CrossBlockCache() *state.StateCache {
+	return bc.statedb.StateCache()
+}
+
+// WarmCrossBlockCache eagerly loads the supplied account (and, when present, its
+// contract code and the listed storage slots) into the cross-block cache by
+// reading them through the cache-backed reader anchored to the cache head. It is
+// a no-op when the cross-block cache is disabled. The returned stats report how
+// many entities were touched and any read errors encountered.
+func (bc *BlockChain) WarmCrossBlockCache(addr common.Address, slots []common.Hash) (state.PrefetchStats, error) {
+	var stats state.PrefetchStats
+	cache := bc.statedb.StateCache()
+	if cache == nil {
+		return stats, errors.New("cross-block cache is not enabled")
+	}
+	root := cache.HeadRoot()
+	if root == (common.Hash{}) {
+		return stats, errors.New("cross-block cache has no anchored head yet")
+	}
+	reader, err := bc.statedb.ReaderWithCache(root)
+	if err != nil {
+		return stats, err
+	}
+	acct, err := reader.Account(addr)
+	if err != nil {
+		stats.ReadErrors++
+		return stats, err
+	}
+	stats.Accounts++
+	if acct != nil && acct.CodeHash != nil && !bytes.Equal(acct.CodeHash, types.EmptyCodeHash.Bytes()) {
+		if _, err := reader.Code(addr, common.BytesToHash(acct.CodeHash)); err != nil {
+			stats.ReadErrors++
+		} else {
+			stats.Codes++
+		}
+	}
+	for _, slot := range slots {
+		if _, err := reader.Storage(addr, slot); err != nil {
+			stats.ReadErrors++
+			continue
+		}
+		stats.Slots++
+	}
+	return stats, nil
 }
 
 // HistoricState returns a historic state specified by the given root.

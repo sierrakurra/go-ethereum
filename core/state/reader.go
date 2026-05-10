@@ -495,6 +495,69 @@ func (r *readerWithCache) Storage(addr common.Address, slot common.Hash) (common
 	return value, err
 }
 
+// headCachedReader serves reads from the cross-block StateCache, falling through
+// to the backing reader on a miss and populating the cache with the result. The
+// cache gates every access on the state root it was created for, so reads against
+// a non-head root transparently bypass the cache.
+//
+// headCachedReader is safe for concurrent use; the backing reader and the
+// StateCache are both thread-safe.
+type headCachedReader struct {
+	Reader // backing reader, used on cache miss
+	cache  *StateCache
+	root   common.Hash
+}
+
+// newHeadCachedReader wraps a backing reader with the shared cross-block cache.
+func newHeadCachedReader(reader Reader, cache *StateCache, root common.Hash) *headCachedReader {
+	return &headCachedReader{Reader: reader, cache: cache, root: root}
+}
+
+// Account implements StateReader, consulting the cross-block cache first.
+func (r *headCachedReader) Account(addr common.Address) (*types.StateAccount, error) {
+	if acct, ok := r.cache.GetAccount(r.root, addr); ok {
+		return acct, nil
+	}
+	acct, err := r.Reader.Account(addr)
+	if err != nil {
+		return nil, err
+	}
+	r.cache.SetAccount(r.root, addr, acct)
+	return acct, nil
+}
+
+// Storage implements StateReader, consulting the cross-block cache first.
+func (r *headCachedReader) Storage(addr common.Address, slot common.Hash) (common.Hash, error) {
+	if value, ok := r.cache.GetSlot(r.root, addr, slot); ok {
+		return value, nil
+	}
+	value, err := r.Reader.Storage(addr, slot)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	r.cache.SetSlot(r.root, addr, slot, value)
+	return value, nil
+}
+
+// Code implements ContractCodeReader, consulting the content-addressed code
+// cache first. Code is immutable, so no root gating is required.
+func (r *headCachedReader) Code(addr common.Address, codeHash common.Hash) ([]byte, error) {
+	if codeHash == (common.Hash{}) || codeHash == types.EmptyCodeHash {
+		return r.Reader.Code(addr, codeHash)
+	}
+	if blob, ok := r.cache.GetCode(codeHash); ok {
+		return blob, nil
+	}
+	blob, err := r.Reader.Code(addr, codeHash)
+	if err != nil {
+		return nil, err
+	}
+	if len(blob) > 0 {
+		r.cache.SetCode(codeHash, blob)
+	}
+	return blob, nil
+}
+
 // meteredReaderWithCache is a readerWithCache wrapper that emits RPC cache hit/miss
 // metrics directly on Account/Storage reads.
 type meteredReaderWithCache struct {

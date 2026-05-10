@@ -163,6 +163,11 @@ type CachingDB struct {
 	readerCache   sync.Map // map[common.Hash]Reader
 	pointCache    *utils.PointCache
 
+	// stateCache, when non-nil, is the cross-block TTL cache used to serve
+	// read-only queries against the current chain head. It is bounded by TTL
+	// and capacity and kept consistent via point invalidation on each block.
+	stateCache *StateCache
+
 	// Transition-specific fields
 	TransitionStatePerRoot *lru.Cache[common.Hash, *overlay.TransitionState]
 }
@@ -241,21 +246,63 @@ func (db *CachingDB) Reader(stateRoot common.Hash) (Reader, error) {
 	return newReader(newCachingCodeReader(db.disk, db.codeCache, db.codeSizeCache), combined), nil
 }
 
+// EnableStateCache installs a cross-block TTL cache on the database and returns
+// it. Once enabled, ReaderWithCache serves head reads from this bounded cache
+// instead of the legacy unbounded per-root cache. The optional metrics store
+// records per-entity access statistics for the adaptive TTL manager.
+func (db *CachingDB) EnableStateCache(cfg StateCacheConfig, metrics *CacheMetricsStorage) *StateCache {
+	sc := NewStateCache(cfg, metrics)
+	db.stateCache = sc
+	return sc
+}
+
+// StateCache returns the installed cross-block cache, or nil if none is enabled.
+func (db *CachingDB) StateCache() *StateCache {
+	return db.stateCache
+}
+
 // ReaderWithCache returns a shared state reader associated with the specified
-// root. The returned reader includes a local account/storage cache and can be
-// reused safely across concurrent read-only consumers.
+// root. When the cross-block cache is enabled, head reads are served from it and
+// non-head reads fall through to the backing reader. Otherwise the legacy
+// unbounded per-root cache is used.
 func (db *CachingDB) ReaderWithCache(stateRoot common.Hash) (Reader, error) {
+	if db.stateCache != nil {
+		base, err := db.cachedBaseReader(stateRoot)
+		if err != nil {
+			return nil, err
+		}
+		return newHeadCachedReader(base, db.stateCache, stateRoot), nil
+	}
+	return db.legacyReaderWithCache(stateRoot)
+}
+
+// cachedBaseReader memoizes the backing (uncached) reader per state root so the
+// trie/snapshot reader is constructed only once per root. The returned reader is
+// safe for concurrent use.
+func (db *CachingDB) cachedBaseReader(stateRoot common.Hash) (Reader, error) {
 	if cached, ok := db.readerCache.Load(stateRoot); ok {
-		//log.Info("Cache for stateRoot " + stateRoot.String() + " exists, returning it")
-		// rpcStateReaderCacheHitMeter.Mark(1)
 		return cached.(Reader), nil
 	}
-	// rpcStateReaderCacheMissMeter.Mark(1)
 	reader, err := db.Reader(stateRoot)
 	if err != nil {
 		return nil, err
 	}
-	//log.Info("Cache for stateRoot " + stateRoot.String() + " doesn't exists, creating and returning it")
+	if shared, loaded := db.readerCache.LoadOrStore(stateRoot, reader); loaded {
+		return shared.(Reader), nil
+	}
+	return reader, nil
+}
+
+// legacyReaderWithCache is the original unbounded per-root cache, retained for
+// when the cross-block cache is disabled.
+func (db *CachingDB) legacyReaderWithCache(stateRoot common.Hash) (Reader, error) {
+	if cached, ok := db.readerCache.Load(stateRoot); ok {
+		return cached.(Reader), nil
+	}
+	reader, err := db.Reader(stateRoot)
+	if err != nil {
+		return nil, err
+	}
 	cachedReader := newReaderWithCache(reader)
 	// Avoid duplicate insertion under races and return a single shared instance.
 	if shared, loaded := db.readerCache.LoadOrStore(stateRoot, cachedReader); loaded {
