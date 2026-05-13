@@ -1,0 +1,100 @@
+// Copyright 2024 The go-ethereum Authors
+// This file is part of the go-ethereum library.
+//
+// The go-ethereum library is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// The go-ethereum library is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
+
+syntax = "proto3";
+
+package stateservice.v1;
+
+option go_package = "github.com/ethereum/go-ethereum/eth/stateservice";
+
+// StateService is a low-overhead, binary read-query interface to Ethereum state.
+// It is the gRPC counterpart of the JSON-RPC eth_getBalance / eth_getCode /
+// eth_getStorageAt family, served from the cross-block state cache where possible
+// so that hot queries avoid trie traversal entirely.
+service StateService {
+  // GetAccount returns the full account record at the requested block.
+  rpc GetAccount(AccountRequest) returns (AccountResponse);
+  // GetBalance returns only the account balance, as a big-endian byte string.
+  rpc GetBalance(AccountRequest) returns (BalanceResponse);
+  // GetCode returns the contract bytecode deployed at the address.
+  rpc GetCode(AccountRequest) returns (CodeResponse);
+  // GetStorageAt returns the value of a single storage slot.
+  rpc GetStorageAt(StorageRequest) returns (StorageResponse);
+  // GetCacheStats reports the cross-block cache occupancy and hit rates.
+  rpc GetCacheStats(CacheStatsRequest) returns (CacheStatsResponse);
+}
+
+// BlockRef selects the state version to query. When omitted the latest block is
+// used. Exactly one of number or hash should be set; number takes precedence.
+message BlockRef {
+  // Block number. A negative value selects the latest block.
+  int64 number = 1;
+  // 32-byte block hash. Used only when number is unset (zero) and hash is set.
+  bytes hash = 2;
+  // When true, resolve to the latest block regardless of the other fields.
+  bool latest = 3;
+}
+
+message AccountRequest {
+  bytes address = 1; // 20-byte address
+  BlockRef block = 2;
+}
+
+message AccountResponse {
+  bool exists = 1;
+  uint64 nonce = 2;
+  bytes balance = 3;      // big-endian wei
+  bytes code_hash = 4;    // 32 bytes
+  bytes storage_root = 5; // 32 bytes
+}
+
+message BalanceResponse {
+  bytes balance = 1; // big-endian wei
+}
+
+message CodeResponse {
+  bytes code = 1;
+}
+
+message StorageRequest {
+  bytes address = 1; // 20-byte address
+  bytes slot = 2;    // 32-byte raw storage key
+  BlockRef block = 3;
+}
+
+message StorageResponse {
+  bytes value = 1; // 32-byte slot value
+}
+
+message CacheStatsRequest {}
+
+message CacheTierStats {
+  int64 items = 1;
+  int64 capacity = 2;
+  uint64 hits = 3;
+  uint64 misses = 4;
+  double hit_rate = 5;
+  uint64 evictions = 6;
+  uint64 expirations = 7;
+}
+
+message CacheStatsResponse {
+  bool enabled = 1;
+  bytes head_root = 2;
+  CacheTierStats accounts = 3;
+  CacheTierStats codes = 4;
+  CacheTierStats slots = 5;
+}
