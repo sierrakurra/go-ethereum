@@ -480,6 +480,51 @@ web3._extend({
 			params: 2,
 			inputFormatter: [null, null],
 		}),
+		new web3._extend.Method({
+			name: 'crossBlockCacheStats',
+			call: 'debug_crossBlockCacheStats',
+			params: 0,
+		}),
+		new web3._extend.Method({
+			name: 'resetCrossBlockCache',
+			call: 'debug_resetCrossBlockCache',
+			params: 0,
+		}),
+		new web3._extend.Method({
+			name: 'warmCrossBlockCache',
+			call: 'debug_warmCrossBlockCache',
+			params: 2,
+			inputFormatter: [web3._extend.formatters.inputAddressFormatter, null],
+		}),
+		new web3._extend.Method({
+			name: 'invalidateCrossBlockCacheAccount',
+			call: 'debug_invalidateCrossBlockCacheAccount',
+			params: 1,
+			inputFormatter: [web3._extend.formatters.inputAddressFormatter],
+		}),
+		new web3._extend.Method({
+			name: 'invalidateCrossBlockCacheSlot',
+			call: 'debug_invalidateCrossBlockCacheSlot',
+			params: 2,
+			inputFormatter: [web3._extend.formatters.inputAddressFormatter, null],
+		}),
+		new web3._extend.Method({
+			name: 'prefetchConfig',
+			call: 'debug_prefetchConfig',
+			params: 0,
+		}),
+		new web3._extend.Method({
+			name: 'addPrefetchEntry',
+			call: 'debug_addPrefetchEntry',
+			params: 3,
+			inputFormatter: [web3._extend.formatters.inputAddressFormatter, null, null],
+		}),
+		new web3._extend.Method({
+			name: 'removePrefetchEntry',
+			call: 'debug_removePrefetchEntry',
+			params: 1,
+			inputFormatter: [web3._extend.formatters.inputAddressFormatter],
+		}),
 	],
 	properties: []
 });

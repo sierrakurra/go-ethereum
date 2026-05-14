@@ -73,6 +73,10 @@ var Defaults = Config{
 	TxSyncDefaultTimeout: 20 * time.Second,
 	TxSyncMaxTimeout:     1 * time.Minute,
 	StatePreloadFile:     "",
+	StateCacheEnable:     true,
+	AdaptiveTTLEnable:    true,
+	GRPCHost:             "127.0.0.1",
+	GRPCPort:             8547,
 }
 
 //go:generate go run github.com/fjl/gencodec -type Config -formats toml -out gen_config.go
@@ -128,6 +132,19 @@ type Config struct {
 
 	// Cache options
 	StatePreloadFile string `toml:",omitempty"`
+
+	// StateCacheEnable turns on the cross-block TTL read cache that accelerates
+	// read-only RPC queries served against the chain head.
+	StateCacheEnable bool `toml:",omitempty"`
+
+	// AdaptiveTTLEnable turns on the background controller that re-tunes the TTL
+	// of tracked prefetch entries based on observed hit rates.
+	AdaptiveTTLEnable bool `toml:",omitempty"`
+
+	// GRPCEnable exposes the binary gRPC StateService read-query endpoint.
+	GRPCEnable bool   `toml:",omitempty"`
+	GRPCHost   string `toml:",omitempty"`
+	GRPCPort   int    `toml:",omitempty"`
 
 	TrieCleanCache int
 	TrieDirtyCache int

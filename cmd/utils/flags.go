@@ -531,6 +531,41 @@ var (
 		Value:    ethconfig.Defaults.StatePreloadFile,
 	}
 
+	StateCacheEnableFlag = &cli.BoolFlag{
+		Name:     "state.cache.enable",
+		Usage:    "Enable the cross-block TTL read cache for read-only RPC queries",
+		Category: flags.EthCategory,
+		Value:    ethconfig.Defaults.StateCacheEnable,
+	}
+
+	AdaptiveTTLEnableFlag = &cli.BoolFlag{
+		Name:     "state.cache.adaptive",
+		Usage:    "Enable adaptive TTL tuning of tracked prefetch entries in the read cache",
+		Category: flags.EthCategory,
+		Value:    ethconfig.Defaults.AdaptiveTTLEnable,
+	}
+
+	GRPCEnableFlag = &cli.BoolFlag{
+		Name:     "grpc",
+		Usage:    "Enable the gRPC StateService binary read-query endpoint",
+		Category: flags.APICategory,
+		Value:    ethconfig.Defaults.GRPCEnable,
+	}
+
+	GRPCHostFlag = &cli.StringFlag{
+		Name:     "grpc.addr",
+		Usage:    "gRPC StateService listening interface",
+		Category: flags.APICategory,
+		Value:    ethconfig.Defaults.GRPCHost,
+	}
+
+	GRPCPortFlag = &cli.IntFlag{
+		Name:     "grpc.port",
+		Usage:    "gRPC StateService listening port",
+		Category: flags.APICategory,
+		Value:    ethconfig.Defaults.GRPCPort,
+	}
+
 	// Miner settings
 	MinerGasLimitFlag = &cli.Uint64Flag{
 		Name:     "miner.gaslimit",
@@ -1737,6 +1772,24 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 		filePath := ctx.String(StateCachePreloadFileFlag.Name)
 		log.Info("AMOUREFLARE: State preload file flag is defined, assigning to config field = " + filePath)
 		cfg.StatePreloadFile = filePath
+	}
+
+	if ctx.IsSet(StateCacheEnableFlag.Name) {
+		cfg.StateCacheEnable = ctx.Bool(StateCacheEnableFlag.Name)
+	}
+
+	if ctx.IsSet(AdaptiveTTLEnableFlag.Name) {
+		cfg.AdaptiveTTLEnable = ctx.Bool(AdaptiveTTLEnableFlag.Name)
+	}
+
+	if ctx.IsSet(GRPCEnableFlag.Name) {
+		cfg.GRPCEnable = ctx.Bool(GRPCEnableFlag.Name)
+	}
+	if ctx.IsSet(GRPCHostFlag.Name) {
+		cfg.GRPCHost = ctx.String(GRPCHostFlag.Name)
+	}
+	if ctx.IsSet(GRPCPortFlag.Name) {
+		cfg.GRPCPort = ctx.Int(GRPCPortFlag.Name)
 	}
 
 	if ctx.IsSet(RPCGlobalLogQueryLimit.Name) {

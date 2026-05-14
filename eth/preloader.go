@@ -106,3 +106,30 @@ func (s *Ethereum) preloadStateCacheFromFile(path string, root common.Hash) (pre
 	}
 	return s.preloadStateCache(root, entries, stats)
 }
+
+// startAdaptiveTTL creates the adaptive TTL controller over the cross-block
+// cache and seeds it with the configured prefetch targets. It is a no-op when
+// the cache is disabled, the controller is disabled, or no targets are tracked.
+func (s *Ethereum) startAdaptiveTTL() {
+	if !s.config.AdaptiveTTLEnable {
+		return
+	}
+	cache := s.blockchain.CrossBlockCache()
+	if cache == nil || cache.Metrics() == nil {
+		return
+	}
+	cfg := s.prefetchStore.Config()
+	mgr := state.NewAdaptiveTTLManager(cache, cfg.AdaptiveConfig())
+
+	accounts, slots := cfg.adaptiveTargets()
+	for addr, ttl := range accounts {
+		mgr.TrackAccount(addr, ttl)
+	}
+	for key, ttl := range slots {
+		mgr.TrackSlot(key, ttl)
+	}
+	mgr.Start()
+	s.adaptiveTTL = mgr
+	log.Info("Started adaptive TTL controller",
+		"accounts", len(accounts), "slots", len(slots))
+}

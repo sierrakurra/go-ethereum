@@ -34,6 +34,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/filtermaps"
 	"github.com/ethereum/go-ethereum/core/rawdb"
+	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/core/state/pruner"
 	"github.com/ethereum/go-ethereum/core/txpool"
 	"github.com/ethereum/go-ethereum/core/txpool/blobpool"
@@ -62,6 +63,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/ethereum/go-ethereum/rpc"
 	gethversion "github.com/ethereum/go-ethereum/version"
+	"google.golang.org/grpc"
 )
 
 const (
@@ -124,6 +126,11 @@ type Ethereum struct {
 	lock sync.RWMutex // Protects the variadic fields (e.g. gas price and etherbase)
 
 	shutdownTracker *shutdowncheck.ShutdownTracker // Tracks if and when the node has shutdown ungracefully
+
+	// Cross-block read-cache management.
+	prefetchStore *PrefetchConfigStore      // versioned prefetch/adaptive config on disk
+	adaptiveTTL   *state.AdaptiveTTLManager // background TTL controller, nil if disabled
+	grpcServer    *grpc.Server              // gRPC StateService endpoint, nil if disabled
 }
 
 // New creates a new Ethereum object (including the initialisation of the common Ethereum object),
@@ -272,6 +279,20 @@ func New(stack *node.Node, config *ethconfig.Config) (*Ethereum, error) {
 		overrides.OverrideVerkle = config.OverrideVerkle
 	}
 	options.Overrides = &overrides
+
+	// Load the prefetch / adaptive-TTL configuration (if any) and, when the
+	// cross-block read cache is enabled, derive its sizing/retention from it so
+	// the cache is active from the first block.
+	eth.prefetchStore = NewPrefetchConfigStore(config.StatePreloadFile)
+	if config.StatePreloadFile != "" {
+		if _, err := eth.prefetchStore.Load(); err != nil {
+			log.Warn("Failed to load prefetch config", "file", config.StatePreloadFile, "err", err)
+		}
+	}
+	if config.StateCacheEnable {
+		cacheCfg := eth.prefetchStore.Config().StateCacheConfig()
+		options.StateCacheConfig = &cacheCfg
+	}
 
 	eth.blockchain, err = core.NewBlockChain(chainDb, config.Genesis, eth.engine, options)
 	if err != nil {
@@ -482,6 +503,15 @@ func (s *Ethereum) Start() error {
 		log.Info("State cache preload won't be run, no file path in config set")
 	}
 
+	// Start the adaptive TTL controller over the cross-block cache, seeding it
+	// with the configured prefetch targets.
+	s.startAdaptiveTTL()
+
+	// Start the gRPC StateService endpoint, if enabled.
+	if err := s.startStateGRPC(); err != nil {
+		return err
+	}
+
 	// Start the networking layer
 	s.handler.Start(s.p2pServer.MaxPeers)
 
@@ -615,6 +645,10 @@ func (s *Ethereum) Stop() error {
 	<-ch
 	s.filterMaps.Stop()
 	s.txPool.Close()
+	s.stopStateGRPC()
+	if s.adaptiveTTL != nil {
+		s.adaptiveTTL.Stop()
+	}
 	s.blockchain.Stop()
 	s.engine.Close()
 

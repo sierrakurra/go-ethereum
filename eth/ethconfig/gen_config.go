@@ -39,6 +39,11 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		DatabaseFreezer         string
 		DatabaseEra             string
 		StatePreloadFile        string `toml:",omitempty"`
+		StateCacheEnable        bool   `toml:",omitempty"`
+		AdaptiveTTLEnable       bool   `toml:",omitempty"`
+		GRPCEnable              bool   `toml:",omitempty"`
+		GRPCHost                string `toml:",omitempty"`
+		GRPCPort                int    `toml:",omitempty"`
 		TrieCleanCache          int
 		TrieDirtyCache          int
 		TrieTimeout             time.Duration
@@ -89,6 +94,11 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.DatabaseFreezer = c.DatabaseFreezer
 	enc.DatabaseEra = c.DatabaseEra
 	enc.StatePreloadFile = c.StatePreloadFile
+	enc.StateCacheEnable = c.StateCacheEnable
+	enc.AdaptiveTTLEnable = c.AdaptiveTTLEnable
+	enc.GRPCEnable = c.GRPCEnable
+	enc.GRPCHost = c.GRPCHost
+	enc.GRPCPort = c.GRPCPort
 	enc.TrieCleanCache = c.TrieCleanCache
 	enc.TrieDirtyCache = c.TrieDirtyCache
 	enc.TrieTimeout = c.TrieTimeout
@@ -143,6 +153,11 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		DatabaseFreezer         *string
 		DatabaseEra             *string
 		StatePreloadFile        *string `toml:",omitempty"`
+		StateCacheEnable        *bool   `toml:",omitempty"`
+		AdaptiveTTLEnable       *bool   `toml:",omitempty"`
+		GRPCEnable              *bool   `toml:",omitempty"`
+		GRPCHost                *string `toml:",omitempty"`
+		GRPCPort                *int    `toml:",omitempty"`
 		TrieCleanCache          *int
 		TrieDirtyCache          *int
 		TrieTimeout             *time.Duration
@@ -239,6 +254,21 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.StatePreloadFile != nil {
 		c.StatePreloadFile = *dec.StatePreloadFile
+	}
+	if dec.StateCacheEnable != nil {
+		c.StateCacheEnable = *dec.StateCacheEnable
+	}
+	if dec.AdaptiveTTLEnable != nil {
+		c.AdaptiveTTLEnable = *dec.AdaptiveTTLEnable
+	}
+	if dec.GRPCEnable != nil {
+		c.GRPCEnable = *dec.GRPCEnable
+	}
+	if dec.GRPCHost != nil {
+		c.GRPCHost = *dec.GRPCHost
+	}
+	if dec.GRPCPort != nil {
+		c.GRPCPort = *dec.GRPCPort
 	}
 	if dec.TrieCleanCache != nil {
 		c.TrieCleanCache = *dec.TrieCleanCache
